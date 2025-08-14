@@ -1,13 +1,6 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
-import { 
-  register, 
-  login, 
-  googleAuth, 
-  logout, 
-  refreshToken,
-  getProfile 
-} from '../controllers/authController';
+import { register, login, googleAuth, logout, refreshToken, getProfile } from '../controllers/authController';
 import { authenticateToken } from '../middleware/auth';
 
 const router = Router();

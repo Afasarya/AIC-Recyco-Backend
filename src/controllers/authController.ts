@@ -214,6 +214,16 @@ export const googleAuth = async (req: Request, res: Response) => {
 
     const { token } = req.body;
 
+    if (!process.env.GOOGLE_CLIENT_ID) {
+      console.error('GOOGLE_CLIENT_ID is not configured');
+      return res.status(500).json({
+        success: false,
+        message: 'Google authentication is not properly configured'
+      });
+    }
+
+    console.log('Verifying Google token...');
+    
     // Verify Google token
     const ticket = await client.verifyIdToken({
       idToken: token,
@@ -222,13 +232,27 @@ export const googleAuth = async (req: Request, res: Response) => {
 
     const payload = ticket.getPayload();
     if (!payload) {
+      console.log('Invalid Google token payload');
       return res.status(400).json({
         success: false,
         message: 'Invalid Google token'
       });
     }
 
+    console.log('Google token verified successfully:', {
+      email: payload.email,
+      name: payload.name,
+      googleId: payload.sub
+    });
+
     const { sub: googleId, email, name, picture } = payload;
+
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email not provided by Google'
+      });
+    }
 
     // Check if user exists
     let user = await prisma.user.findFirst({
@@ -242,20 +266,23 @@ export const googleAuth = async (req: Request, res: Response) => {
 
     if (user && !user.googleId) {
       // User exists with email but no Google ID, update it
+      console.log('Updating existing user with Google ID');
       user = await prisma.user.update({
         where: { id: user.id },
         data: {
           googleId,
           provider: 'google',
-          profileImage: picture
+          profileImage: picture || user.profileImage,
+          isVerified: true
         }
       });
     } else if (!user) {
       // Create new user
+      console.log('Creating new user from Google auth');
       user = await prisma.user.create({
         data: {
-          email: email!,
-          name: name!,
+          email: email,
+          name: name || 'Google User',
           googleId,
           provider: 'google',
           profileImage: picture,
@@ -293,6 +320,8 @@ export const googleAuth = async (req: Request, res: Response) => {
 
     const { password, ...userWithoutPassword } = updatedUser;
     
+    console.log('Google authentication successful for user:', updatedUser.email);
+    
     res.json({
       success: true,
       message: 'Google authentication successful',
@@ -307,9 +336,29 @@ export const googleAuth = async (req: Request, res: Response) => {
 
   } catch (error) {
     console.error('Google auth error:', error);
+    
+    if (error instanceof Error) {
+      // Check for specific Google auth errors
+      if (error.message.includes('Token used too early') || 
+          error.message.includes('Token used too late') ||
+          error.message.includes('Invalid token signature')) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid or expired Google token. Please try signing in again.'
+        });
+      }
+      
+      if (error.message.includes('audience')) {
+        return res.status(400).json({
+          success: false,
+          message: 'Google token audience mismatch. Please contact support.'
+        });
+      }
+    }
+    
     res.status(500).json({
       success: false,
-      message: 'Google authentication failed'
+      message: 'Google authentication failed. Please try again.'
     });
   }
 };
